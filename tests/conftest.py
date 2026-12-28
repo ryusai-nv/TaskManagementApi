@@ -1,4 +1,3 @@
-
 import os
 
 import pytest
@@ -8,7 +7,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database import Base, get_db
+from dependencies import get_current_user
 from main import app
+from models import User
+from security import create_access_token
+
+
+# DATABASE CONFIGURATION
 
 load_dotenv()
 
@@ -27,12 +32,13 @@ TestingSessionLocal = sessionmaker(
 )
 
 
+# DATABASE FIXTURES
+
 @pytest.fixture(scope="session", autouse=True)
 def setup_database():
     Base.metadata.create_all(bind=test_engine)
     yield
     Base.metadata.drop_all(bind=test_engine)
-
 
 @pytest.fixture
 def db_session():
@@ -48,6 +54,8 @@ def db_session():
     connection.close()
 
 
+# CLIENT FIXTURES
+
 @pytest.fixture
 def client(db_session):
     def override_get_db():
@@ -59,3 +67,29 @@ def client(db_session):
         yield test_client
 
     app.dependency_overrides.clear()
+
+
+# USER FIXTURES
+
+@pytest.fixture
+def test_user(db_session):
+    user = User(
+        email="test@example.com",
+        hashed_password="test_hash"
+    )
+
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    return user
+
+@pytest.fixture
+def authenticated_client(client, test_user):
+    token = create_access_token(test_user.id)
+
+    client.headers.update({
+        "Authorization": f"Bearer {token}"
+    })
+
+    return client

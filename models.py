@@ -1,8 +1,10 @@
-from sqlalchemy import String, Text, Boolean, CheckConstraint
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from database import Base
 
+
+# TASK MODEL
 
 class Task(Base):
     __tablename__ = "tasks"
@@ -19,7 +21,10 @@ class Task(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     completed: Mapped[bool] = mapped_column(Boolean, default=False)
     priority: Mapped[int] = mapped_column(default=0, server_default="0")
-    
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+# USER MODEL
+
 class User(Base):
     __tablename__ = "users"
 

@@ -1,16 +1,19 @@
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy.orm import Session
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Task, User
-
+from dependencies import get_current_user
 from exceptions import integrity_error_handler
-from sqlalchemy.exc import IntegrityError
+from models import Task, User
+from security import create_access_token, hash_password, verify_password
 
-from security import hash_password
+
+# APPLICATION
 
 app = FastAPI()
 
@@ -19,13 +22,27 @@ app.add_exception_handler(
     integrity_error_handler
 )
 
+
+# PYDANTIC SCHEMAS
+
+# USER SCHEMAS
 class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(strict=True, min_length=8, max_length=128)
 
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1,  max_length=128, strict=True)
+
 class UserResponse(BaseModel):
     email: EmailStr
 
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+
+# TASK SCHEMAS
 class TaskCreate(BaseModel):
     title: str
     description: str = ""
@@ -55,23 +72,27 @@ class TaskResponse(BaseModel):
         "from_attributes": True
     }
 
+
+# ROOT
+
 @app.get("/")
 def root():
     return {"message": "Task Management API is running"}
 
+
+# TASK ENDPOINTS
+
+# READ
 @app.get("/tasks", response_model=list[TaskResponse])
-def get_task(db: Session = Depends(get_db)):
-    statement = select(Task)
+def get_tasks(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return db.query(Task).filter(Task.user_id == current_user.id).all()
 
-    result = db.scalars(statement).all()
-
-    return result
-
+# READ
 @app.get("/tasks/{task_id}", response_model=TaskResponse)
-def get_task(task_id: int, db: Session = Depends(get_db)):
+def get_task(task_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     task = db.get(Task, task_id)
 
-    if task is None:
+    if task is None or task.user_id != current_user.id:
         raise HTTPException(
             status_code=404,
             detail="Task not found"
@@ -79,13 +100,15 @@ def get_task(task_id: int, db: Session = Depends(get_db)):
 
     return task
 
+# CREATE
 @app.post("/tasks", response_model=TaskResponse)
-def create_task(task: TaskCreate, db: Session = Depends(get_db)):
+def create_task(task: TaskCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     new_task = Task(
         title=task.title,
         description=task.description,
         completed=task.completed,
-        priority=task.priority
+        priority=task.priority,
+        user_id=current_user.id
     )
 
     db.add(new_task)
@@ -94,11 +117,12 @@ def create_task(task: TaskCreate, db: Session = Depends(get_db)):
 
     return new_task
 
+# UPDATE
 @app.put("/tasks/{task_id}", response_model=TaskResponse)
-def update_task(task_id: int, task_update: TaskUpdate, db: Session = Depends(get_db)):
+def update_task(task_id: int, task_update: TaskUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     task = db.get(Task, task_id)
 
-    if task is None:
+    if task is None or task.user_id != current_user.id:
         raise HTTPException(
             status_code=404,
             detail="Task not found"
@@ -114,11 +138,12 @@ def update_task(task_id: int, task_update: TaskUpdate, db: Session = Depends(get
 
     return task
 
+# PATCH
 @app.patch("/tasks/{task_id}", response_model=TaskResponse)
-def patch_task(task_id: int, task_update: TaskPatch, db: Session = Depends(get_db)):
+def patch_task(task_id: int, task_update: TaskPatch, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     task = db.get(Task, task_id)
 
-    if task is None:
+    if task is None or task.user_id != current_user.id:
         raise HTTPException(
             status_code=404,
             detail="Task not found"
@@ -140,11 +165,12 @@ def patch_task(task_id: int, task_update: TaskPatch, db: Session = Depends(get_d
 
     return task
 
+# DELETE
 @app.delete("/tasks/{task_id}", status_code=204)
-def delete_task(task_id: int, db: Session = Depends(get_db)):
-    task = db.query(Task).filter(Task.id == task_id).first()
+def delete_task(task_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    task = db.get(Task, task_id)
 
-    if task is None:
+    if task is None or task.user_id != current_user.id:
         raise HTTPException(
             status_code=404,
             detail="Task not found"
@@ -153,6 +179,10 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
     db.delete(task)
     db.commit()
 
+
+# AUTHENTICATION ENDPOINTS
+
+# REGISTER
 @app.post("/auth/register", response_model=UserResponse, status_code=201)
 def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(User.email == user_data.email).first()
@@ -173,3 +203,23 @@ def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
     db.refresh(db_user)
 
     return db_user
+
+# LOGIN
+@app.post("/auth/login", response_model=TokenResponse)
+def login_user(user_data: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(User).filter(
+        User.email == user_data.email
+    ).first()
+
+    if not user or not verify_password(
+        user_data.password,
+        user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password"
+        )
+
+    access_token = create_access_token(user.id)
+
+    return {"access_token": access_token}

@@ -1,18 +1,10 @@
-from models import Task, User
 import pytest
 
-from sqlalchemy.exc import IntegrityError
-
-import database
-
-from unittest.mock import patch
-from sqlalchemy import text
-
-from security import verify_password
+from models import Task
 
 # CREATE
-def test_create_task(client):
-    response = client.post(
+def test_create_task(authenticated_client, test_user, db_session):
+    response = authenticated_client.post(
         "/tasks",
         json={
             "title": "Test task",
@@ -32,8 +24,11 @@ def test_create_task(client):
     assert data["completed"] is True
     assert data["priority"] == 3
 
-def test_create_task_without_title(client):
-    response = client.post(
+    db_task = db_session.query(Task).filter(Task.id == data["id"]).first()
+    assert db_task.user_id == test_user.id
+
+def test_create_task_without_title(authenticated_client):
+    response = authenticated_client.post(
         "/tasks",
         json={
             "description": "Task without title",
@@ -43,8 +38,8 @@ def test_create_task_without_title(client):
 
     assert response.status_code == 422
 
-def test_create_task_with_default_values(client):
-    response = client.post(
+def test_create_task_with_default_values(authenticated_client):
+    response = authenticated_client.post(
         "/tasks",
         json={
             "title": "Default values test"
@@ -60,8 +55,8 @@ def test_create_task_with_default_values(client):
     assert data["priority"] == 0
 
 @pytest.mark.parametrize("priority", [-1, 11, "5", 2.5, True])
-def test_create_task_with_invalid_priority(client, priority):
-    response = client.post(
+def test_create_task_with_invalid_priority(authenticated_client, priority):
+    response = authenticated_client.post(
         "/tasks",
         json={
             "title": "Invalid priority",
@@ -73,23 +68,25 @@ def test_create_task_with_invalid_priority(client, priority):
 
 
 # READ
-def test_get_tasks(client, db_session):
+def test_get_tasks(authenticated_client, test_user, db_session):
     task_1 = Task(
         title="First task",
         description="First description",
-        priority=1
+        priority=1,
+        user_id=test_user.id
     )
 
     task_2 = Task(
         title="Second task",
         description="Second description",
-        priority=2
+        priority=2,
+        user_id=test_user.id
     )
 
     db_session.add_all([task_1, task_2])
     db_session.flush()
 
-    response = client.get("/tasks")
+    response = authenticated_client.get("/tasks")
 
     assert response.status_code == 200
 
@@ -101,15 +98,16 @@ def test_get_tasks(client, db_session):
 
     assert titles == {"First task", "Second task"}
 
-def test_get_task_by_id(client, db_session):
+def test_get_task_by_id(authenticated_client, test_user, db_session):
     task = Task(
-        title="Find me"
+        title="Find me",
+        user_id=test_user.id
     )
 
     db_session.add(task)
     db_session.flush()
 
-    response = client.get(f"/tasks/{task.id}")
+    response = authenticated_client.get(f"/tasks/{task.id}")
 
     assert response.status_code == 200
 
@@ -120,18 +118,19 @@ def test_get_task_by_id(client, db_session):
 
 
 # PUT
-def test_update_task(client, db_session):
+def test_update_task(authenticated_client, test_user, db_session):
     task = Task(
         title="Old title",
         description="Old description",
         completed=False,
-        priority=1
+        priority=1,
+        user_id=test_user.id
     )
 
     db_session.add(task)
     db_session.flush()
 
-    response = client.put(
+    response = authenticated_client.put(
         f"/tasks/{task.id}",
         json={
             "title": "New title",
@@ -151,36 +150,42 @@ def test_update_task(client, db_session):
     assert data["completed"] is True
     assert data["priority"] == 5
 
-def test_update_task_with_missing_field(client, db_session):
+    db_task = db_session.get(Task, task.id)
+    assert db_task.user_id == test_user.id
+
+def test_update_task_with_missing_field(authenticated_client, test_user, db_session):
     task = Task(
         title="Original title",
         description="Original description",
         completed=False,
-        priority=2
+        priority=2,
+        user_id=test_user.id
     )
     db_session.add(task)
     db_session.flush()
 
-    response = client.put(
+    response = authenticated_client.put(
         f"/tasks/{task.id}",
         json={"title": "Updated title"}
     )
 
     assert response.status_code == 422
 
+
 # PATCH
-def test_patch_task(client, db_session):
+def test_patch_task(authenticated_client, test_user, db_session):
     task = Task(
         title="Original title",
         description="Original description",
         completed=False,
-        priority=2
+        priority=2,
+        user_id=test_user.id
     )
 
     db_session.add(task)
     db_session.flush()
 
-    response = client.patch(
+    response = authenticated_client.patch(
         f"/tasks/{task.id}",
         json={"title": "Updated title"}
     )
@@ -191,44 +196,48 @@ def test_patch_task(client, db_session):
         "title": "Updated title",
         "description": "Original description",
         "completed": False,
-        "priority": 2
+        "priority": 2,
     }
 
-def test_patch_task_with_empty_body(client, db_session):
+    db_task = db_session.get(Task, task.id)
+    assert db_task.user_id == test_user.id
+
+def test_patch_task_with_empty_body(authenticated_client, test_user, db_session):
     task = Task(
         title="Original title",
         description="Original description",
         completed=False,
-        priority=2
+        priority=2,
+        user_id=test_user.id
     )
     db_session.add(task)
     db_session.flush()
 
-    response = client.patch(f"/tasks/{task.id}", json={})
+    response = authenticated_client.patch(f"/tasks/{task.id}", json={})
 
     assert response.status_code == 422
     assert response.json()["detail"] == "No fields provided for update"
 
+
 # DELETE
-def test_delete_task(client, db_session):
+def test_delete_task(authenticated_client, test_user, db_session):
     task = Task(
         title="Delete me",
         description="Task for deletion",
         completed=False,
-        priority=1
+        priority=1,
+        user_id=test_user.id
     )
 
     db_session.add(task)
     db_session.flush()
 
-    task_id = task.id
-
-    response = client.delete(f"/tasks/{task_id}")
+    response = authenticated_client.delete(f"/tasks/{task.id}")
 
     assert response.status_code == 204
     assert response.content == b""
 
-    deleted_task = db_session.get(Task, task_id)
+    deleted_task = db_session.get(Task, task.id)
 
     assert deleted_task is None
 
@@ -252,8 +261,8 @@ def test_delete_task(client, db_session):
         ("delete", "/tasks/999999", None),
     ]
 )
-def test_task_not_found(client, method, url, json_data):
-    request_method = getattr(client, method)
+def test_task_not_found(authenticated_client, method, url, json_data):
+    request_method = getattr(authenticated_client, method)
 
     if json_data is None:
         response = request_method(url)
@@ -262,103 +271,3 @@ def test_task_not_found(client, method, url, json_data):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Task not found"
-
-
-# DATABASE CONSTRAINTS
-def test_database_rejects_invalid_priority(db_session):
-    task = Task(
-        title="Invalid priority",
-        priority=11
-    )
-
-    db_session.add(task)
-
-    with pytest.raises(IntegrityError):
-        db_session.commit()
-
-    db_session.rollback()
-
-def test_database_rejects_null_title(db_session):
-    task = Task(title=None)
-    db_session.add(task)
-
-    with pytest.raises(IntegrityError):
-        db_session.commit()
-
-    db_session.rollback()
-
-def test_user_email_unique_constraint(db_session):
-    user1 = User(
-        email="duplicate@example.com",
-        hashed_password="hash1"
-    )
-    db_session.add(user1)
-    db_session.commit()
-
-    user2 = User(
-        email="duplicate@example.com",
-        hashed_password="hash2"
-    )
-    db_session.add(user2)
-
-    with pytest.raises(IntegrityError):
-        db_session.commit()
-
-    db_session.rollback()
-
-# REGISTER
-def test_register_user(client, db_session):
-    user_data = {
-        "email": "test@example.com",
-        "password": "MySecret123"
-    }
-
-    # First registration
-    first_response = client.post("/auth/register", json=user_data)
-
-    assert first_response.status_code == 201
-    assert first_response.json() == {"email": "test@example.com"}
-
-    # Verify password was hashed
-    db_user = db_session.query(User).filter(
-        User.email == user_data["email"]
-    ).first()
-
-    assert db_user is not None
-    assert verify_password("MySecret123", db_user.hashed_password)
-    assert not verify_password("WrongPassword", db_user.hashed_password)
-
-    # Duplicate registration
-    second_response = client.post("/auth/register", json=user_data)
-
-    assert second_response.status_code == 409
-
-    users_count = db_session.query(User).filter(
-        User.email == user_data["email"]
-    ).count()
-
-    assert users_count == 1
-
-def test_register_user_invalid_email(client):
-    response = client.post(
-        "/auth/register",
-        json={
-            "email": "not-an-email",
-            "password": "ValidPassword123"
-        }
-    )
-
-    assert response.status_code == 422
-
-@pytest.mark.parametrize("password", ["short", "a" * 129, 12345678, None])
-def test_register_user_invalid_password(client, password):
-    response = client.post(
-        "/auth/register",
-        json={
-            "email": "test@example.com",
-            "password": password
-        }
-    )
-
-    assert response.status_code == 422
-

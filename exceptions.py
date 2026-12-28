@@ -8,6 +8,8 @@ from sqlalchemy.exc import IntegrityError
 logger = logging.getLogger(__name__)
 
 
+# EXCEPTION HANDLERS
+
 async def integrity_error_handler(request: Request, exc: IntegrityError):
     logger.exception(
         "Database integrity error on %s %s",

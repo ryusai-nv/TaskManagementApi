@@ -1,9 +1,12 @@
 import os
+from collections.abc import Generator
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, DeclarativeBase, Session
-from collections.abc import Generator
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+
+# DATABASE CONFIGURATION
 
 load_dotenv()
 
@@ -21,9 +24,13 @@ SessionLocal = sessionmaker(
 )
 
 
+# DATABASE BASE
+
 class Base(DeclarativeBase):
     pass
 
+
+# DATABASE DEPENDENCIES
 
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
