@@ -8,10 +8,7 @@ from sqlalchemy.exc import IntegrityError
 logger = logging.getLogger(__name__)
 
 
-async def integrity_error_handler(
-    request: Request,
-    exc: IntegrityError
-):
+async def integrity_error_handler(request: Request, exc: IntegrityError):
     logger.exception(
         "Database integrity error on %s %s",
         request.method,
@@ -20,7 +17,5 @@ async def integrity_error_handler(
 
     return JSONResponse(
         status_code=409,
-        content={
-            "detail": "Database integrity constraint violated"
-        }
+        content={"detail": "Database integrity constraint violated"}
     )

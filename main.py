@@ -1,14 +1,30 @@
 
 from fastapi import FastAPI, HTTPException, Depends
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from database import get_db
-from models import Task
+from models import Task, User
 
 from exceptions import integrity_error_handler
 from sqlalchemy.exc import IntegrityError
+
+from security import hash_password
+
+app = FastAPI()
+
+app.add_exception_handler(
+    IntegrityError,
+    integrity_error_handler
+)
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(strict=True, min_length=8, max_length=128)
+
+class UserResponse(BaseModel):
+    email: EmailStr
 
 class TaskCreate(BaseModel):
     title: str
@@ -38,13 +54,6 @@ class TaskResponse(BaseModel):
     model_config = {
         "from_attributes": True
     }
-
-app = FastAPI()
-
-app.add_exception_handler(
-    IntegrityError,
-    integrity_error_handler
-)
 
 @app.get("/")
 def root():
@@ -86,11 +95,7 @@ def create_task(task: TaskCreate, db: Session = Depends(get_db)):
     return new_task
 
 @app.put("/tasks/{task_id}", response_model=TaskResponse)
-def update_task(
-    task_id: int,
-    task_update: TaskUpdate,
-    db: Session = Depends(get_db)
-):
+def update_task(task_id: int, task_update: TaskUpdate, db: Session = Depends(get_db)):
     task = db.get(Task, task_id)
 
     if task is None:
@@ -147,3 +152,24 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
 
     db.delete(task)
     db.commit()
+
+@app.post("/auth/register", response_model=UserResponse, status_code=201)
+def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
+    existing_user = db.query(User).filter(User.email == user_data.email).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=409,
+            detail="Email already registered"
+        )
+
+    hashed_password = hash_password(user_data.password)
+    db_user = User(
+        email=user_data.email,
+        hashed_password=hashed_password
+    )
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+
+    return db_user

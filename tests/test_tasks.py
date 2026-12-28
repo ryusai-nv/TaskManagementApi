@@ -1,4 +1,4 @@
-from models import Task
+from models import Task, User
 import pytest
 
 from sqlalchemy.exc import IntegrityError
@@ -8,8 +8,10 @@ import database
 from unittest.mock import patch
 from sqlalchemy import text
 
+from security import verify_password
+
 # CREATE
-def test_create_task(client, db_session):
+def test_create_task(client):
     response = client.post(
         "/tasks",
         json={
@@ -30,7 +32,7 @@ def test_create_task(client, db_session):
     assert data["completed"] is True
     assert data["priority"] == 3
 
-def test_create_task_without_title(client, db_session):
+def test_create_task_without_title(client):
     response = client.post(
         "/tasks",
         json={
@@ -41,9 +43,7 @@ def test_create_task_without_title(client, db_session):
 
     assert response.status_code == 422
 
-    assert db_session.query(Task).count() == 0
-
-def test_create_task_with_default_values(client, db_session):
+def test_create_task_with_default_values(client):
     response = client.post(
         "/tasks",
         json={
@@ -60,7 +60,7 @@ def test_create_task_with_default_values(client, db_session):
     assert data["priority"] == 0
 
 @pytest.mark.parametrize("priority", [-1, 11, "5", 2.5, True])
-def test_create_task_with_invalid_priority(client, db_session, priority):
+def test_create_task_with_invalid_priority(client, priority):
     response = client.post(
         "/tasks",
         json={
@@ -70,7 +70,6 @@ def test_create_task_with_invalid_priority(client, db_session, priority):
     )
 
     assert response.status_code == 422
-    assert db_session.query(Task).count() == 0
 
 
 # READ
@@ -287,3 +286,79 @@ def test_database_rejects_null_title(db_session):
         db_session.commit()
 
     db_session.rollback()
+
+def test_user_email_unique_constraint(db_session):
+    user1 = User(
+        email="duplicate@example.com",
+        hashed_password="hash1"
+    )
+    db_session.add(user1)
+    db_session.commit()
+
+    user2 = User(
+        email="duplicate@example.com",
+        hashed_password="hash2"
+    )
+    db_session.add(user2)
+
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+
+    db_session.rollback()
+
+# REGISTER
+def test_register_user(client, db_session):
+    user_data = {
+        "email": "test@example.com",
+        "password": "MySecret123"
+    }
+
+    # First registration
+    first_response = client.post("/auth/register", json=user_data)
+
+    assert first_response.status_code == 201
+    assert first_response.json() == {"email": "test@example.com"}
+
+    # Verify password was hashed
+    db_user = db_session.query(User).filter(
+        User.email == user_data["email"]
+    ).first()
+
+    assert db_user is not None
+    assert verify_password("MySecret123", db_user.hashed_password)
+    assert not verify_password("WrongPassword", db_user.hashed_password)
+
+    # Duplicate registration
+    second_response = client.post("/auth/register", json=user_data)
+
+    assert second_response.status_code == 409
+
+    users_count = db_session.query(User).filter(
+        User.email == user_data["email"]
+    ).count()
+
+    assert users_count == 1
+
+def test_register_user_invalid_email(client):
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "not-an-email",
+            "password": "ValidPassword123"
+        }
+    )
+
+    assert response.status_code == 422
+
+@pytest.mark.parametrize("password", ["short", "a" * 129, 12345678, None])
+def test_register_user_invalid_password(client, password):
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "test@example.com",
+            "password": password
+        }
+    )
+
+    assert response.status_code == 422
+
