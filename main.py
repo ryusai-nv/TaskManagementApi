@@ -1,26 +1,33 @@
+import logging
 from typing import Literal
 
 from fastapi import FastAPI, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from database import get_db
 from dependencies import get_current_user
-from exceptions import integrity_error_handler
+from exceptions import integrity_error_handler, operational_error_handler, unhandled_exception_handler
 from models import Task, User
+from logging_config import setup_logging
 from security import create_access_token, hash_password, verify_password
+
+
+#LOGGING
+
+setup_logging()
+logger = logging.getLogger(__name__)
 
 
 # APPLICATION
 
 app = FastAPI()
 
-app.add_exception_handler(
-    IntegrityError,
-    integrity_error_handler
-)
+app.add_exception_handler(IntegrityError, integrity_error_handler)
+app.add_exception_handler(OperationalError, operational_error_handler)
+app.add_exception_handler(Exception, unhandled_exception_handler)
 
 
 # PYDANTIC SCHEMAS
@@ -202,6 +209,8 @@ def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(db_user)
 
+    logger.info("User registered: id=%s", db_user.id)
+
     return db_user
 
 # LOGIN
@@ -215,11 +224,14 @@ def login_user(user_data: UserLogin, db: Session = Depends(get_db)):
         user_data.password,
         user.hashed_password
     ):
+        logger.warning("Authentication failed")
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password"
         )
 
     access_token = create_access_token(user.id)
+
+    logger.info("User authenticated: id=%s", user.id)
 
     return {"access_token": access_token}

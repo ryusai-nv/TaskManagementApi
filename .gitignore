@@ -8,9 +8,23 @@ __pycache__/
 # Environment variables and secrets
 .env
 .env.*
+!.env.example
 
 # IDE
 .vscode/
 
-# Test cache
+# Test cache and coverage reports
 .pytest_cache/
+.coverage
+htmlcov/
+
+# Application logs
+logs/
+
+# Python build artifacts
+*.egg-info/
+dist/
+build/
+
+# Alembic
+# Keep migration scripts tracked!
