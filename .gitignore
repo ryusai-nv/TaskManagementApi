@@ -26,5 +26,8 @@ logs/
 dist/
 build/
 
+# Database backups
+*.dump
+
 # Alembic
 # Keep migration scripts tracked!
